@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Shader Test - 3D SDF Scene</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{overflow:hidden;background:#000}
+canvas{display:block;width:100vw;height:100vh}
+#info{position:fixed;top:20px;left:20px;color:#fff;font-family:monospace;font-size:14px;background:rgba(0,0,0,.7);padding:15px;border-radius:8px;line-height:1.6}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="info">
+🎨 <b>Shader Test</b><br>
+✨ Ray-marched SDF scene<br>
+🔮 Smooth union blend<br>
+💡 Phong lighting
+</div>
+
+<script id="vs" type="x-shader/x-vertex">
+#version 300 es
+in vec2 a_pos;
+void main(){
+    gl_Position=vec4(a_pos,0.,1.);
+}
+</script>
+
+<script id="fs" type="x-shader/x-fragment">
+#version 300 es
+precision highp float;
+out vec4 fragColor;
+
+uniform float iTime;
+uniform vec3 iResolution;
+
+float smin(float a,float b,float k){
+    float h=clamp(.5+.5*(b-a)/k,0.,1.);
+    return mix(b,a,h)-k*h*(1.-h);
+}
+
+float sdSphere(vec3 p,float r){return length(p)-r;}
+float sdBox(vec3 p,vec3 b){vec3 q=abs(p)-b;return length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.);}
+
+float map(vec3 p){
+    float t=iTime;
+    float s1=sdSphere(p-vec3(sin(t)*1.5,cos(t)*.5,0.),1.);
+    float b=sdBox(p-vec3(-1.5,0.,0.),vec3(.8));
+    float floor=dot(p,vec3(0.,1.,0.))+1.5;
+    return min(smin(s1,b,1.2),floor);
+}
+
+vec3 calcNormal(vec3 p){
+    vec2 e=vec2(.001,0.);
+    return normalize(vec3(map(p+e.xyy)-map(p-e.xyy),
+                          map(p+e.yxy)-map(p-e.yxy),
+                          map(p+e.yyx)-map(p-e.yyx)));
+}
+
+void mainImage(out vec4 fc,in vec2 fragCoord){
+    vec2 uv=(2.*fragCoord-iResolution.xy)/iResolution.y;
+    vec3 ro=vec3(0.,0.,5.);
+    vec3 rd=normalize(vec3(uv,-1.5));
+    vec3 col=vec3(.02,.02,.05);
+    float t=0.;
+    for(int i=0;i<80;i++){
+        vec3 p=ro+rd*t;
+        float d=map(p);
+        if(d<.001)break;
+        t+=d;
+        if(t>50.)break;
+    }
+    if(t<50.){
+        vec3 p=ro+rd*t;
+        vec3 n=calcNormal(p);
+        vec3 light=normalize(vec3(2.,3.,2.));
+        float diff=max(dot(n,light),0.);
+        float spec=pow(max(dot(reflect(-light,n),-rd),0.),32.);
+        vec3 mat=col=vec3(.8,.3,.2);
+        if(p.y<-.8)mat=vec3(.7,.6,.5);
+        col=mat*(.2+diff*.8)+vec3(.2)*spec;
+    }
+    col=pow(col,vec3(.4545));
+    fc=vec4(col,1.);
+}
+
+void main(){
+    mainImage(fragColor,gl_FragCoord.xy);
+}
+</script>
+
+<script>
+const canvas=document.getElementById('c');
+const gl=canvas.getContext('webgl2');
+function resize(){canvas.width=innerWidth;canvas.height=innerHeight;gl.viewport(0,0,canvas.width,canvas.height);}
+window.addEventListener('resize',resize);resize();
+
+function compile(src,type){
+    const s=gl.createShader(type);
+    gl.shaderSource(s,src);gl.compileShader(s);
+    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(s));
+    return s;
+}
+const prog=gl.createProgram();
+gl.attachShader(prog,compile(document.getElementById('vs').text.trim(),gl.VERTEX_SHADER));
+gl.attachShader(prog,compile(document.getElementById('fs').text.trim(),gl.FRAGMENT_SHADER));
+gl.linkProgram(prog);gl.useProgram(prog);
+
+const buf=gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+const aPos=gl.getAttribLocation(prog,'a_pos');
+gl.enableVertexAttribArray(aPos);
+gl.vertexAttribPointer(aPos,2,gl.FLOAT,false,0,0);
+
+const uTime=gl.getUniformLocation(prog,'iTime');
+const uRes=gl.getUniformLocation(prog,'iResolution');
+
+function render(ms){
+    gl.uniform1f(uTime,ms*.001);
+    gl.uniform3f(uRes,canvas.width,canvas.height,1.);
+    gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+    requestAnimationFrame(render);
+}
+requestAnimationFrame(render);
+</script>
+</body>
+</html>
